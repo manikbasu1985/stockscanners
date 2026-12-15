@@ -1,0 +1,9 @@
+local_keys.py
+token.txt
+refresh_token.txt
+cache/
+cache_index/
+reports/
+alerts_state.json
+__pycache__/
+*.pyc

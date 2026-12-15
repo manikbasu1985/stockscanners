@@ -1,0 +1,39 @@
+name: Weekly scan
+on:
+  schedule: [{cron: "30 4 * * 6"}]   # Saturday 10:00 IST
+  workflow_dispatch:
+    inputs:
+      start: {description: "Range start YYYY-MM-DD (blank = last 90 days)", required: false}
+      end:   {description: "Range end YYYY-MM-DD (blank = today)", required: false}
+permissions: {contents: write}
+concurrency: scan
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    env:
+      FYERS_APP_ID: ${{ secrets.FYERS_APP_ID }}
+      FYERS_SECRET: ${{ secrets.FYERS_SECRET }}
+      FYERS_REFRESH: ${{ secrets.FYERS_REFRESH }}
+      FYERS_PIN: ${{ secrets.FYERS_PIN }}
+      TG_TOKEN: ${{ secrets.TG_TOKEN }}
+      TG_CHAT: ${{ secrets.TG_CHAT }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12", cache: pip}
+      - run: pip install -r requirements.txt
+      - uses: actions/cache@v4
+        with:
+          path: |
+            cache
+            cache_index
+            universe.csv
+          key: data-${{ github.run_id }}
+          restore-keys: data-
+      - run: python run.py refresh
+      - run: python run.py weekly --start "${{ inputs.start }}" --end "${{ inputs.end }}"
+      - run: |
+          git config user.name "scanner-bot"; git config user.email "bot@users.noreply.github.com"
+          git add docs/data.json
+          git diff --cached --quiet || (git commit -m "Scan results" && git push)

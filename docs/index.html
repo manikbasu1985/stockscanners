@@ -1,0 +1,49 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>NSE Scanner</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--tx:#1b1f24;--mu:#667085;--bd:#e1e4e8;--ac:#1f6feb;--g:#1a7f37;--r:#cf222e;--a:#9a6700}
+@media(prefers-color-scheme:dark){:root{--bg:#0d1117;--card:#161b22;--tx:#e6edf3;--mu:#8b949e;--bd:#30363d;--ac:#58a6ff;--g:#3fb950;--r:#f85149;--a:#d29922}}
+*{box-sizing:border-box}body{margin:0;font:14px system-ui,sans-serif;background:var(--bg);color:var(--tx);padding:12px;max-width:1300px;margin:auto}
+h1{font-size:18px;margin:0}.top{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px}
+.mu{color:var(--mu);font-size:12px}a.btn,button,select,input{font:inherit;padding:7px 11px;border:1px solid var(--bd);background:var(--card);color:var(--tx);border-radius:8px;text-decoration:none}
+button.on{background:var(--ac);color:#fff;border-color:var(--ac)}.row{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(105px,1fr));gap:8px}.c{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:8px}.c b{display:block;font-size:17px}
+.w{overflow-x:auto;border:1px solid var(--bd);border-radius:10px;background:var(--card)}table{border-collapse:collapse;width:100%;white-space:nowrap}
+th,td{padding:7px 9px;border-bottom:1px solid var(--bd);text-align:right}th{cursor:pointer;color:var(--mu);font-size:12px;position:sticky;top:0;background:var(--card)}
+td:first-child,th:first-child{text-align:left;position:sticky;left:0;background:var(--card);font-weight:600}td.l,th.l{text-align:left}
+.g{color:var(--g)}.r{color:var(--r)}.a{color:var(--a)}h2{font-size:15px;margin:18px 0 6px}
+</style></head><body>
+<div class="top"><div><h1>NSE Scanner</h1><div class="mu" id="meta">Loading...</div></div><a class="btn" id="run" href="#" target="_blank">Run scan now</a></div>
+<div class="row" id="tabs"></div><div class="cards" id="sum"></div>
+<div class="row"><input id="q" placeholder="Search symbol or sector"><select id="su"><option value="">All setups</option></select>
+<label class="mu"><input type="checkbox" id="nar"> Narrow CPR only</label></div>
+<div class="w"><table><thead id="th"></thead><tbody id="tb"></tbody></table></div>
+<h2>Bearish watch (below weekly S1, not backtested)</h2><div class="w"><table><thead><tr><th>Symbol</th><th class="l">Sector</th><th>Close</th><th>Weekly S1</th></tr></thead><tbody id="be"></tbody></table></div>
+<p class="mu">Research output, not investment advice. Check results, news and delivery % before buying.</p>
+<script>
+const COLS=[["symbol","Symbol"],["setup","Setup"],["score","Score"],["move_pct","Move %"],["max_up_pct","Max up %"],["sector","Sector",1],["sector_3m","Sector 3M %"],
+["weekly_pivot","W pivot"],["monthly_pivot","M pivot"],["cpr_relation","CPR vs prev",1],["cpr_type","CPR width",1],["room_R","Room R"],["entry_above","Buy above"],["stop","Stop"],["target","Target 2R"],["target_3R","3R"],["qty","Qty"]];
+let D,cur,sortK="score",dir=-1;const $=i=>document.getElementById(i);
+const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+function cell(r,k){let v=r[k];if(v==null)return"-";
+ if(k=="cpr_type")return`<span class="${v=="Narrow"?"g":v=="Wide"?"a":""}">${v}</span>`;
+ if(k=="cpr_relation")return`<span class="${v=="Higher Value"?"g":/Lower/.test(v)?"r":""}">${esc(v)}</span>`;
+ if(k=="move_pct"||k=="max_up_pct"||k=="sector_3m")return`<span class="${v>=0?"g":"r"}">${v}</span>`;return esc(v)}
+function draw(){const S=D.scanners[cur],q=$("q").value.toLowerCase(),su=$("su").value;
+ let rows=S.picks.filter(r=>(!q||(r.symbol+r.sector).toLowerCase().includes(q))&&(!su||r.setup==su)&&(!$("nar").checked||r.cpr_type=="Narrow"));
+ rows.sort((a,b)=>((a[sortK]>b[sortK])-(a[sortK]<b[sortK]))*dir);
+ $("th").innerHTML="<tr>"+COLS.map(c=>`<th class="${c[2]?"l":""}" data-k="${c[0]}">${c[1]}${sortK==c[0]?(dir<0?" ▼":" ▲"):""}</th>`).join("")+"</tr>";
+ $("tb").innerHTML=rows.length?rows.map(r=>"<tr>"+COLS.map(c=>`<td class="${c[2]?"l":""}">${cell(r,c[0])}</td>`).join("")+"</tr>").join(""):`<tr><td colspan="17" class="mu">No stocks passed this week.</td></tr>`;
+ document.querySelectorAll("th[data-k]").forEach(h=>h.onclick=()=>{sortK==h.dataset.k?dir*=-1:(sortK=h.dataset.k,dir=-1);draw()});
+ const m=S.summary||{};$("sum").innerHTML=[["Backtest trades",m.trades],["Win %",m.win],["Avg R",m.avg_r],["Profit factor",m.pf],["Total R",m.total_r],["Max DD (R)",m.dd]].map(x=>`<div class="c"><span class="mu">${x[0]}</span><b>${x[1]??"-"}</b></div>`).join("")}
+function pick(n){cur=n;document.querySelectorAll("#tabs button").forEach(b=>b.classList.toggle("on",b.dataset.n==n));
+ $("su").innerHTML='<option value="">All setups</option>'+[...new Set(D.scanners[n].picks.map(r=>r.setup))].map(s=>`<option>${esc(s)}</option>`).join("");draw()}
+fetch("data.json?"+Date.now()).then(r=>r.json()).then(d=>{D=d;const n=Object.keys(d.scanners);
+ $("meta").textContent=d.generated=="not run yet"?"No scan yet. Tap Run scan now.":`Updated ${d.generated} | move measured ${d.start} to ${d.end}`;
+ $("tabs").innerHTML=n.map(x=>`<button data-n="${x}">${x.replace("_"," ")}</button>`).join("");
+ document.querySelectorAll("#tabs button").forEach(b=>b.onclick=()=>pick(b.dataset.n));
+ $("be").innerHTML=d.bearish.map(r=>`<tr><td>${esc(r.symbol)}</td><td class="l">${esc(r.sector)}</td><td>${r.close}</td><td>${(+r.wS1).toFixed(2)}</td></tr>`).join("")||'<tr><td colspan="4" class="mu">None</td></tr>';
+ if(n.length)pick(n[0]);["q","su","nar"].forEach(i=>$(i).oninput=draw)});
+const m=location.hostname.match(/^(.+)\.github\.io$/),p=location.pathname.split("/")[1];
+$("run").href=m?`https://github.com/${m[1]}/${p}/actions/workflows/weekly.yml`:"#";
+</script></body></html>
