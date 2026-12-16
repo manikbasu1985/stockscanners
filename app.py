@@ -50,6 +50,33 @@ def load_universe(name):
     r.raise_for_status()
     return pd.read_csv(io.StringIO(r.text))[["Symbol", "Industry"]]
 
+@st.cache_data(ttl=86400, show_spinner=False)
+def load_all_nse():
+    """Every NSE EQ-series stock from Fyers' symbol master; sector from Nifty 500 where known."""
+    r = requests.get("https://public.fyers.in/sym_details/NSE_CM.csv", headers={"User-Agent": "Mozilla/5.0"}, timeout=30)
+    r.raise_for_status()
+    m = pd.read_csv(io.StringIO(r.text), header=None, dtype=str)
+    col = next(c for c in m.columns if m[c].str.startswith("NSE:", na=False).mean() > 0.9)
+    t = m[col][m[col].str.endswith("-EQ", na=False)]
+    syms = t.str[4:-3].drop_duplicates().reset_index(drop=True)
+    try: sec = load_universe("Nifty 500").drop_duplicates("Symbol").set_index("Symbol").Industry
+    except Exception: sec = pd.Series(dtype=str)
+    return pd.DataFrame({"Symbol": syms, "Industry": syms.map(sec).fillna("Unclassified")})
+
+def liquid(fy, syms, min_px, min_vol):
+    """Cheap pre-filter: 1 quotes call per 50 stocks instead of 1 history call per stock."""
+    keep = set()
+    for i in range(0, len(syms), 50):
+        batch = syms[i:i+50]
+        r = fy.quotes(data={"symbols": ",".join(f"NSE:{x}-EQ" for x in batch)})
+        if r.get("code") == -360: raise Quota(r.get("message", "daily limit"))
+        if r.get("s") != "ok": keep.update(batch); continue
+        for it in r.get("d", []):
+            v = it.get("v", {})
+            if (v.get("lp") or 0) >= min_px and (v.get("volume") or 0) >= min_vol:
+                keep.add(it["n"].split(":")[1].rsplit("-EQ", 1)[0])
+    return keep
+
 def history(fy, sym, days=130, res="D"):
     end = dt.datetime.now(IST).date()
     p = {"symbol": f"NSE:{sym}-EQ", "resolution": res, "date_format": "1", "cont_flag": "1",
@@ -149,19 +176,35 @@ st.title("📈 Pivot Momentum Scanner")
 st.caption("Weekly + monthly pivots on Fyers daily data. Weekend runs treat the just-finished week/month as 'previous'.")
 fy = sidebar_auth()
 st.sidebar.header("⚙️ Scan settings")
-uname = st.sidebar.selectbox("Universe", list(UNIVERSES))
-upload = st.sidebar.file_uploader("…or your own CSV (Symbol, Industry)", type="csv")
+uname = st.sidebar.selectbox("Universe", list(UNIVERSES) + ["All NSE (EQ)"])
+upload = st.sidebar.file_uploader("…or your own CSV (Symbol; Industry optional)", type="csv")
+skip_illiquid = st.sidebar.checkbox("Skip illiquid stocks first (saves API calls)", True)
+min_px = st.sidebar.number_input("Min price (₹)", 0, 100000, 20)
+min_vol = st.sidebar.number_input("Min volume (shares, last session)", 0, 100000000, 50000, step=10000)
 strict = st.sidebar.checkbox("Momentum only inside bullish/bearish zone (playbook)", True)
 tol = st.sidebar.slider("C/D watch: distance from weekly S1/R1 (%)", 0.5, 5.0, 1.5) / 100
 limit = st.sidebar.number_input("Max stocks (0 = all)", 0, 1000, 0)
 
 rebuild = st.sidebar.checkbox("Rebuild pivot levels (uses ~1 API call per stock)", False)
 if st.sidebar.button("▶ Run scan", type="primary", disabled=fy is None):
-    try: uni = pd.read_csv(upload)[["Symbol", "Industry"]] if upload else load_universe(uname)
+    try:
+        if upload:
+            u = pd.read_csv(upload)
+            if "Industry" not in u: u["Industry"] = "Unclassified"
+            u["Symbol"] = u.Symbol.astype(str).str.upper().str.replace("NSE:", "").str.replace("-EQ", "").str.strip()
+            uni = u[["Symbol", "Industry"]].drop_duplicates("Symbol")
+        else: uni = load_all_nse() if uname.startswith("All") else load_universe(uname)
     except Exception as e: st.error(f"Universe load failed: {e}. Upload a CSV instead."); st.stop()
+    if skip_illiquid:
+        try:
+            keep = liquid(fy, list(uni.Symbol), min_px, min_vol)
+            st.info(f"Liquidity filter: {len(keep)} of {len(uni)} stocks kept.")
+            uni = uni[uni.Symbol.isin(keep)]
+        except Quota: st.error("Fyers daily request limit reached."); st.stop()
     if limit: uni = uni.head(int(limit))
     t = dt.datetime.now(IST).date(); t += dt.timedelta(days=(7 - t.weekday())) if t.weekday() >= 5 else dt.timedelta(0)
-    tag = f"{'custom' if upload else uname.replace(' ', '')}_{pd.Period(t, 'W-SUN').start_time.date()}_{pd.Period(t, 'M')}"
+    slug = 'custom' if upload else ''.join(ch for ch in uname if ch.isalnum())
+    tag = f"{slug}_{pd.Period(t, 'W-SUN').start_time.date()}_{pd.Period(t, 'M')}"
     path = os.path.join("cache", f"levels_{tag}.csv")
     res, fails, quota = scan(fy, uni, path, st.progress(0), rebuild)
     st.session_state.update(res=res, fails=fails, quota=quota, errs=list(ERRORS[:5]),
