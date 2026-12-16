@@ -115,3 +115,48 @@ def mcap_cr(sym):
         mc = yf.Ticker(f"{sym}.NS").fast_info["market_cap"]
         return round(mc / 1e7, 0) if mc else np.nan
     except Exception: return np.nan
+
+
+# ---------- RSI helpers (used by the RSI + Volume page) ----------
+def rsi(c, n=14):
+    """Wilder RSI, seeded with the simple average like TradingView. Returns array (NaN until n bars)."""
+    c = np.asarray(c, float); out = np.full(len(c), np.nan)
+    if len(c) <= n: return out
+    d = np.diff(c); up, dn = np.where(d > 0, d, 0.0), np.where(d < 0, -d, 0.0)
+    au, ad = up[:n].mean(), dn[:n].mean()
+    out[n] = 100.0 if ad == 0 else 100 - 100 / (1 + au / ad)
+    for i in range(n, len(d)):
+        au = (au * (n - 1) + up[i]) / n; ad = (ad * (n - 1) + dn[i]) / n
+        out[i + 1] = 100.0 if ad == 0 else 100 - 100 / (1 + au / ad)
+    return out
+
+def to_ohlcv(df, freq):
+    """Resample daily candles to weekly ('W-SUN') or monthly ('M') by calendar period."""
+    g = df.groupby(df.index.to_period(freq))
+    return g.agg(o=("o", "first"), h=("h", "max"), l=("l", "min"), c=("c", "last"), v=("v", "sum"))
+
+def rsi_stage1(df):
+    """Cheap first pass from ~1 year of daily candles."""
+    if len(df) < 60: return None
+    c = df.c.values; r = rsi(c); rw = rsi(to_ohlcv(df, "W-SUN").c.values)
+    if np.isnan(r[-1]) or np.isnan(r[-2]): return None
+    out = dict(Price=round(c[-1], 2), Vol=int(df.v.iloc[-1]), RSI_D=round(r[-1], 1), RSI_Dprev=round(r[-2], 1),
+               RSI_Wapprox=round(rw[-1], 1) if not np.isnan(rw[-1]) else np.nan, AsOf=str(df.index[-1].date()))
+    for n in (4, 10, 20):
+        prior = df.v.iloc[-1 - 5 * n:-1]
+        out[f"AvgD{n}"] = int(prior.mean()) if len(prior) >= 5 else 0
+    return out
+
+def rsi_full(fy, sym, years, today, pause=0.32):
+    """Several years of daily candles -> accurate daily / weekly / monthly RSI. None on API error."""
+    parts, end = [], today
+    for _ in range(years):
+        start = end - dt.timedelta(days=360)
+        d = hist(fy, sym, start, end); time.sleep(pause)
+        if d is None: return None
+        if d.empty: break
+        parts.append(d); end = start - dt.timedelta(days=1)
+    if not parts: return None
+    df = pd.concat(parts).sort_index(); df = df[~df.index.duplicated()]
+    rd, rw, rm = rsi(df.c.values), rsi(to_ohlcv(df, "W-SUN").c.values), rsi(to_ohlcv(df, "M").c.values)
+    return dict(R_D=round(rd[-1], 1), R_Dprev=round(rd[-2], 1), R_W=round(rw[-1], 1), R_M=round(rm[-1], 1))
