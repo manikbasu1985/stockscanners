@@ -2,3 +2,4 @@ streamlit>=1.39
 fyers-apiv3>=3.1.0
 pandas>=2.0
 requests>=2.31
+yfinance>=0.2.40
