@@ -50,9 +50,15 @@ def load_universe(name):
     r.raise_for_status()
     return pd.read_csv(io.StringIO(r.text))[["Symbol", "Industry"]]
 
+<<<<<<< HEAD
+def history(fy, sym, days=130, res="D"):
+    end = dt.datetime.now(IST).date()
+    p = {"symbol": f"NSE:{sym}-EQ", "resolution": res, "date_format": "1", "cont_flag": "1",
+=======
 def history(fy, sym, days=130):
     end = dt.datetime.now(IST).date()
     p = {"symbol": f"NSE:{sym}-EQ", "resolution": "D", "date_format": "1", "cont_flag": "1",
+>>>>>>> 0218e394eb83b4490f008ffe8b3d975d811a1ba9
          "range_from": str(end - dt.timedelta(days=days)), "range_to": str(end)}
     for _ in range(3):
         r = fy.history(data=p)
@@ -63,7 +69,12 @@ def history(fy, sym, days=130):
         return None
     else: return None
     df = pd.DataFrame(r["candles"], columns=["t", "o", "h", "l", "c", "v"])
+<<<<<<< HEAD
+    idx = pd.to_datetime(df.t, unit="s", utc=True).dt.tz_convert("Asia/Kolkata").dt.tz_localize(None)
+    df.index = idx.dt.normalize() if res == "D" else idx
+=======
     df.index = pd.to_datetime(df.t, unit="s", utc=True).dt.tz_convert("Asia/Kolkata").dt.tz_localize(None).dt.normalize()
+>>>>>>> 0218e394eb83b4490f008ffe8b3d975d811a1ba9
     return df
 
 def levels(h, l, c):
@@ -115,6 +126,25 @@ def scan(fy, uni, path, bar, rebuild):
     except Exception as e: ERRORS.append(f"quotes: {e}")
     return res, fails, quota
 
+<<<<<<< HEAD
+def supertrend(df, period=7, mult=3.0):
+    """Supertrend (ATR via Wilder RMA, as on TradingView). Returns last-bar state."""
+    h, l, c = df.h.values, df.l.values, df.c.values
+    pc = pd.Series(c).shift(1).values
+    tr = pd.concat([pd.Series(h - l), pd.Series(abs(h - pc)), pd.Series(abs(l - pc))], axis=1).max(axis=1)
+    atr = tr.ewm(alpha=1 / period, adjust=False).mean().values
+    hl2 = (h + l) / 2; up, lo = hl2 + mult * atr, hl2 - mult * atr
+    n = len(c); fu, fl, d = up.copy(), lo.copy(), [1] * n
+    for i in range(1, n):
+        fu[i] = up[i] if (up[i] < fu[i-1] or c[i-1] > fu[i-1]) else fu[i-1]
+        fl[i] = lo[i] if (lo[i] > fl[i-1] or c[i-1] < fl[i-1]) else fl[i-1]
+        d[i] = -1 if (d[i-1] == 1 and c[i] < fl[i]) else 1 if (d[i-1] == -1 and c[i] > fu[i]) else d[i-1]
+    flips = [i for i in range(1, n) if d[i] != d[i-1]]
+    return dict(Close=round(c[-1], 2), ST=round(fl[-1] if d[-1] == 1 else fu[-1], 2), Up=d[-1] == 1,
+                BarsSinceFlip=(n - 1 - flips[-1]) if flips else n, LastBar=str(df.index[-1]))
+
+=======
+>>>>>>> 0218e394eb83b4490f008ffe8b3d975d811a1ba9
 def classify(d, strict, tol):
     up = (d.Price > d.M_PP) & (d.Price > d.W_PP); dn = (d.Price < d.M_PP) & (d.Price < d.W_PP)
     d = d.copy(); d["Zone"] = "Sideways"; d.loc[up, "Zone"] = "Bullish"; d.loc[dn, "Zone"] = "Bearish"
@@ -173,6 +203,35 @@ elif "res" in st.session_state:
             sub = d[mask][show].sort_values("Sector")
             st.dataframe(sub, use_container_width=True, hide_index=True)
             st.download_button("Download CSV", sub.to_csv(index=False), f"{name}.csv", key=name)
+<<<<<<< HEAD
+    st.subheader("⚡ Breakouts above Supertrend (7,3) · 15 min")
+    base = st.radio("Check which stocks", ["Breakout A", "Bullish Momentum"], horizontal=True)
+    cand = d[d["Breakout A"] if base == "Breakout A" else d.BullMom]
+    cap = st.number_input("Max stocks to check (1 API call each)", 1, 200, 40)
+    cache = st.session_state.setdefault("st15", {})
+    if st.button("Check 15-min Supertrend", disabled=fy is None):
+        todo = list(cand.Symbol)[:int(cap)]; bar = st.progress(0)
+        for i, sym in enumerate(todo):
+            bar.progress((i + 1) / len(todo), f"{i+1}/{len(todo)}  {sym}")
+            try: m = history(fy, sym, days=10, res="15")
+            except Quota: st.warning("Fyers daily request limit reached."); break
+            time.sleep(0.32)
+            if m is not None and len(m) >= 30: cache[sym] = supertrend(m)
+    sec_of = dict(zip(d.Symbol, d.Sector))
+    t15 = pd.DataFrame([dict(Symbol=x, Sector=sec_of[x], **cache[x]) for x in cand.Symbol if x in cache])
+    if t15.empty: st.caption(f"{len(cand)} {base} stocks. Click the button to check them.")
+    else:
+        t15["Dist %"] = ((t15.Close / t15.ST - 1) * 100).round(2)
+        t15["Trend"] = t15.Up.map({True: "Above ST ✅", False: "Below ST ❌"})
+        only = st.checkbox("Only above Supertrend", True)
+        out = t15[t15.Up] if only else t15
+        out = out[["Symbol", "Sector", "Close", "ST", "Dist %", "Trend", "BarsSinceFlip", "LastBar"]]
+        st.dataframe(out.sort_values("BarsSinceFlip"), use_container_width=True, hide_index=True)
+        st.caption("BarsSinceFlip = 15-min bars since Supertrend turned bullish (low = fresh signal). "
+                   "The latest bar may still be forming during market hours.")
+        st.download_button("Download CSV", out.to_csv(index=False), "breakout_supertrend_15m.csv")
+=======
+>>>>>>> 0218e394eb83b4490f008ffe8b3d975d811a1ba9
     st.subheader("Sector breadth")
     br = d.groupby("Sector").agg(Stocks=("Symbol", "count"), Bullish=("Zone", lambda z: (z == "Bullish").sum()),
                                  Bearish=("Zone", lambda z: (z == "Bearish").sum()), BullMom=("BullMom", "sum"))
